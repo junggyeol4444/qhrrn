@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using WindowsRecoveryTool.Helpers;
 
@@ -6,70 +7,111 @@ namespace WindowsRecoveryTool.Features
 {
     public class RestorePoint
     {
-        private readonly Action<string> _logCallback;
+        private readonly Logger _log;
 
-        public RestorePoint(Action<string> logCallback)
+        public RestorePoint(Logger log)
         {
-            _logCallback = logCallback;
+            _log = log;
         }
 
-        public async Task<bool> CreateRestorePointAsync(string description)
+        public async Task<bool> CreateRestorePointAsync(string description, CancellationToken token)
         {
             if (string.IsNullOrWhiteSpace(description))
             {
                 description = "Manual Restore Point - " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
             }
 
-            Log("=== 시스템 복원 지점 생성 시작 ===");
-            Log("설명: " + description);
+            string err;
+            if (!SecurityHelper.IsValidRestorePointName(description, out err))
+            {
+                _log.Error("복원 지점 이름 검증 실패: " + err);
+                return false;
+            }
+
+            _log.Header("=== 시스템 복원 지점 생성 시작 ===");
+            _log.Info("설명: " + description);
+
+            // PowerShell 인용 부호 이스케이프 (안전 처리)
+            string escaped = SecurityHelper.EscapePowerShellLiteral(description);
 
             string script =
-                "Try { " +
-                "Enable-ComputerRestore -Drive 'C:\\' -ErrorAction SilentlyContinue; " +
-                "Checkpoint-Computer -Description '" + description.Replace("'", "''") + "' -RestorePointType 'MODIFY_SETTINGS'; " +
-                "Write-Output 'RESTORE_POINT_CREATED'; " +
-                "} Catch { Write-Error $_.Exception.Message; Exit 1 }";
+                "$ErrorActionPreference = 'Stop';\n" +
+                "try {\n" +
+                "  Enable-ComputerRestore -Drive 'C:\\' -ErrorAction SilentlyContinue;\n" +
+                "  Checkpoint-Computer -Description '" + escaped + "' -RestorePointType 'MODIFY_SETTINGS';\n" +
+                "  Write-Output 'RESTORE_POINT_CREATED';\n" +
+                "} catch {\n" +
+                "  Write-Error $_.Exception.Message;\n" +
+                "  exit 1;\n" +
+                "}";
 
             try
             {
                 bool created = false;
-                int exitCode = await ProcessRunner.RunPowerShellAsync(
+                int code = await ProcessRunner.RunPowerShellAsync(
                     script,
                     line =>
                     {
-                        Log(line);
-                        if (line.Contains("RESTORE_POINT_CREATED"))
-                        {
-                            created = true;
-                        }
+                        _log.Info(line);
+                        if (line != null && line.Contains("RESTORE_POINT_CREATED")) created = true;
                     },
-                    line => Log("[ERR] " + line));
+                    line => _log.Error(line),
+                    token).ConfigureAwait(false);
 
-                if (exitCode == 0 && created)
+                if (code == 0 && created)
                 {
-                    Log("=== 복원 지점 생성 완료 ===");
+                    _log.Success("=== 복원 지점 생성 완료 ===");
                     return true;
                 }
-                else
-                {
-                    Log("=== 복원 지점 생성 실패 (코드: " + exitCode + ") ===");
-                    Log("[안내] 시스템 보호가 비활성화되어 있을 수 있습니다.");
-                    Log("[안내] 또한 동일 시점에 여러 복원 지점을 만들 수 없습니다 (24시간 제한).");
-                    return false;
-                }
+
+                _log.Error("=== 복원 지점 생성 실패 (코드: " + code + ") ===");
+                _log.Warning("원인 후보:");
+                _log.Warning("  - 시스템 보호가 비활성화되어 있음");
+                _log.Warning("  - 동일 시점에 여러 복원 지점 불가 (24시간 제한)");
+                _log.Warning("  - 디스크 공간 부족");
+                return false;
             }
             catch (Exception ex)
             {
-                Log("[ERROR] 복원 지점 생성 중 예외 발생: " + ex.Message);
+                _log.Error("복원 지점 생성 예외: " + ex.Message);
                 return false;
             }
         }
 
-        private void Log(string message)
+        public async Task<bool> EnableSystemProtectionAsync(CancellationToken token)
         {
-            if (_logCallback != null)
+            _log.Header("=== 시스템 보호 활성화 ===");
+
+            string script =
+                "$ErrorActionPreference = 'Stop';\n" +
+                "try {\n" +
+                "  Enable-ComputerRestore -Drive 'C:\\';\n" +
+                "  Write-Output 'PROTECTION_ENABLED';\n" +
+                "} catch {\n" +
+                "  Write-Error $_.Exception.Message;\n" +
+                "  exit 1;\n" +
+                "}";
+
+            try
             {
-                _logCallback(message);
+                int code = await ProcessRunner.RunPowerShellAsync(
+                    script,
+                    line => _log.Info(line),
+                    line => _log.Error(line),
+                    token).ConfigureAwait(false);
+
+                if (code == 0)
+                {
+                    _log.Success("시스템 보호가 활성화되었습니다.");
+                    return true;
+                }
+                _log.Error("활성화 실패 (코드: " + code + ")");
+                return false;
+            }
+            catch (Exception ex)
+            {
+                _log.Error("예외: " + ex.Message);
+                return false;
             }
         }
     }

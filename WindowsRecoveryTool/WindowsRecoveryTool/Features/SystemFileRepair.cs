@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using WindowsRecoveryTool.Helpers;
 
@@ -6,83 +7,95 @@ namespace WindowsRecoveryTool.Features
 {
     public class SystemFileRepair
     {
-        private readonly Action<string> _logCallback;
+        private readonly Logger _log;
 
-        public SystemFileRepair(Action<string> logCallback)
+        public SystemFileRepair(Logger log)
         {
-            _logCallback = logCallback;
+            _log = log;
         }
 
-        public async Task<bool> RunSfcAsync()
+        public async Task<bool> RunSfcAsync(CancellationToken token)
         {
-            Log("=== SFC (시스템 파일 검사) 시작 ===");
-            Log("명령: sfc /scannow");
-            Log("이 작업은 몇 분에서 수십 분까지 걸릴 수 있습니다...");
+            _log.Header("=== SFC (시스템 파일 검사) 시작 ===");
+            _log.Info("명령: sfc /scannow");
+            _log.Info("이 작업은 몇 분에서 수십 분까지 걸릴 수 있습니다.");
 
             try
             {
-                int exitCode = await ProcessRunner.RunAsync(
-                    "sfc.exe",
-                    "/scannow",
-                    line => Log(line),
-                    line => Log("[ERR] " + line));
+                int code = await ProcessRunner.RunAsync(
+                    "sfc.exe", "/scannow",
+                    line => _log.Info(line),
+                    line => _log.Error(line),
+                    token).ConfigureAwait(false);
 
-                if (exitCode == 0)
-                {
-                    Log("=== SFC 검사 완료 (정상) ===");
-                    return true;
-                }
-                else
-                {
-                    Log("=== SFC 검사 종료 (코드: " + exitCode + ") ===");
-                    return false;
-                }
+                return HandleExitCode("SFC", code);
             }
             catch (Exception ex)
             {
-                Log("[ERROR] SFC 실행 중 예외 발생: " + ex.Message);
+                _log.Error("SFC 실행 예외: " + ex.Message);
                 return false;
             }
         }
 
-        public async Task<bool> RunDismAsync()
+        public async Task<bool> RunDismAsync(CancellationToken token)
         {
-            Log("=== DISM 이미지 복구 시작 ===");
-            Log("명령: DISM /Online /Cleanup-Image /RestoreHealth");
-            Log("Windows 업데이트를 통해 손상된 파일을 복구합니다...");
+            _log.Header("=== DISM 이미지 복구 시작 ===");
+            _log.Info("명령: DISM /Online /Cleanup-Image /RestoreHealth");
+            _log.Info("Windows 업데이트를 통해 손상된 파일을 복구합니다 (네트워크 필요).");
 
             try
             {
-                int exitCode = await ProcessRunner.RunAsync(
-                    "dism.exe",
-                    "/Online /Cleanup-Image /RestoreHealth",
-                    line => Log(line),
-                    line => Log("[ERR] " + line));
+                int code = await ProcessRunner.RunAsync(
+                    "dism.exe", "/Online /Cleanup-Image /RestoreHealth",
+                    line => _log.Info(line),
+                    line => _log.Error(line),
+                    token).ConfigureAwait(false);
 
-                if (exitCode == 0)
-                {
-                    Log("=== DISM 복구 완료 (정상) ===");
-                    return true;
-                }
-                else
-                {
-                    Log("=== DISM 종료 (코드: " + exitCode + ") ===");
-                    return false;
-                }
+                return HandleExitCode("DISM", code);
             }
             catch (Exception ex)
             {
-                Log("[ERROR] DISM 실행 중 예외 발생: " + ex.Message);
+                _log.Error("DISM 실행 예외: " + ex.Message);
                 return false;
             }
         }
 
-        private void Log(string message)
+        public async Task<bool> RunDismCheckHealthAsync(CancellationToken token)
         {
-            if (_logCallback != null)
+            _log.Header("=== DISM 무결성 확인 시작 ===");
+            _log.Info("명령: DISM /Online /Cleanup-Image /ScanHealth");
+
+            try
             {
-                _logCallback(message);
+                int code = await ProcessRunner.RunAsync(
+                    "dism.exe", "/Online /Cleanup-Image /ScanHealth",
+                    line => _log.Info(line),
+                    line => _log.Error(line),
+                    token).ConfigureAwait(false);
+
+                return HandleExitCode("DISM ScanHealth", code);
             }
+            catch (Exception ex)
+            {
+                _log.Error("DISM 실행 예외: " + ex.Message);
+                return false;
+            }
+        }
+
+        private bool HandleExitCode(string name, int code)
+        {
+            if (code == 0)
+            {
+                _log.Success("=== " + name + " 정상 완료 ===");
+                return true;
+            }
+            if (code == -2)
+            {
+                _log.Warning("=== " + name + " 사용자 취소 ===");
+                return false;
+            }
+            _log.Warning("=== " + name + " 종료 (코드: " + code + ") ===");
+            return false;
         }
     }
 }

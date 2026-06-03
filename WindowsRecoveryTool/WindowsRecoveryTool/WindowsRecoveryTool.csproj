@@ -53,13 +53,26 @@
     <Compile Include="MainForm.Designer.cs">
       <DependentUpon>MainForm.cs</DependentUpon>
     </Compile>
+    <Compile Include="AboutForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="AboutForm.Designer.cs">
+      <DependentUpon>AboutForm.cs</DependentUpon>
+    </Compile>
     <Compile Include="Features\SystemFileRepair.cs" />
     <Compile Include="Features\DiskCheck.cs" />
     <Compile Include="Features\RegistryCleaner.cs" />
     <Compile Include="Features\DriverBackup.cs" />
     <Compile Include="Features\RestorePoint.cs" />
+    <Compile Include="Features\NetworkReset.cs" />
+    <Compile Include="Features\TempCleaner.cs" />
+    <Compile Include="Features\WindowsUpdateReset.cs" />
+    <Compile Include="Features\SystemInfo.cs" />
+    <Compile Include="Features\HostsManager.cs" />
     <Compile Include="Helpers\ProcessRunner.cs" />
     <Compile Include="Helpers\LogWriter.cs" />
+    <Compile Include="Helpers\Settings.cs" />
+    <Compile Include="Helpers\SecurityHelper.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>
   <ItemGroup>
